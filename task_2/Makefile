@@ -1,7 +1,7 @@
 PYTHON ?= python3
 RUN = PYTHONPATH=src $(PYTHON) -m movie_dt
 
-.PHONY: install fetch evaluate submission tree zip
+.PHONY: install fetch evaluate tune submission tree zip
 
 install:
 	$(PYTHON) -m pip install -r requirements.txt
@@ -11,6 +11,9 @@ fetch:
 
 evaluate:
 	$(RUN) evaluate
+
+tune:
+	$(RUN) tune
 
 submission:
 	$(RUN) predict --tree-output submission_tree.csv --forest-output submission_forest.csv --tree-image tree.png

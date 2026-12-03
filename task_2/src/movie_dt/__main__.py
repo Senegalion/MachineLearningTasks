@@ -8,6 +8,8 @@ from movie_dt import config, data, tmdb
 from movie_dt.evaluation import cross_validate
 from movie_dt.features import TabularFeatures, extract_features
 from movie_dt.model import ModelConfig, PerUserClassifier, UserMeanBaseline, UserModeBaseline
+from movie_dt.tree import ForestConfig, TreeConfig
+from movie_dt.tuning import results_table, search
 from movie_dt.visualize import draw_tree
 
 logger = logging.getLogger("movie_dt")
@@ -18,6 +20,19 @@ BASELINES = {
     "user-mode": UserModeBaseline,
     "user-mean": UserMeanBaseline,
 }
+SELECTED_TREE = TreeConfig(
+    max_depth=config.SELECTED_TREE_MAX_DEPTH,
+    min_samples_split=config.SELECTED_TREE_MIN_SAMPLES_SPLIT,
+    min_samples_leaf=config.SELECTED_TREE_MIN_SAMPLES_LEAF,
+    min_impurity_decrease=config.SELECTED_TREE_MIN_IMPURITY_DECREASE,
+)
+SELECTED_FOREST = ForestConfig(
+    max_depth=config.SELECTED_FOREST_MAX_DEPTH,
+    min_samples_split=config.SELECTED_FOREST_MIN_SAMPLES_SPLIT,
+    min_samples_leaf=config.SELECTED_FOREST_MIN_SAMPLES_LEAF,
+    n_estimators=config.SELECTED_FOREST_N_ESTIMATORS,
+    max_features=config.SELECTED_FOREST_MAX_FEATURES,
+)
 
 
 def load_content() -> TabularFeatures:
@@ -32,8 +47,8 @@ def load_content() -> TabularFeatures:
 def experiment_factories() -> dict:
     content = load_content()
     return {
-        "tree": lambda: PerUserClassifier(content, ModelConfig(kind="tree")),
-        "forest": lambda: PerUserClassifier(content, ModelConfig(kind="forest")),
+        "tree": lambda: PerUserClassifier(content, ModelConfig(kind="tree", tree=SELECTED_TREE)),
+        "forest": lambda: PerUserClassifier(content, ModelConfig(kind="forest", forest=SELECTED_FOREST)),
     }
 
 
@@ -52,6 +67,27 @@ def evaluate(args: argparse.Namespace) -> None:
         summary[name] = scores.mean().to_dict() | {"accuracy_std": scores["accuracy"].std()}
     report = pd.DataFrame(summary).T[["accuracy", "accuracy_std", "accuracy_pm1", "mae", "rmse"]]
     print(report.round(4).to_string())
+
+
+def tune(args: argparse.Namespace) -> None:
+    train = data.load_train()
+    content = load_content()
+    outputs = {
+        "tree": args.tree_output,
+        "forest": args.forest_output,
+    }
+    for kind in args.only or ["tree", "forest"]:
+        logger.info("Tuning %s", kind)
+        grid = search(kind, train, content, n_folds=args.folds)
+        table = results_table(grid, kind)
+        output = outputs[kind]
+        output.parent.mkdir(parents=True, exist_ok=True)
+        table.to_csv(output, index=False)
+        print(f"\n=== {kind} ===")
+        print(table.round(4).to_string(index=False))
+        best = " ".join(f"{key}={value}" for key, value in grid.best_params_.items())
+        logger.info("Best %s configuration: %s", kind, best)
+        logger.info("Saved %d %s configurations to %s", len(table), kind, output)
 
 
 def _fit(kind: str) -> PerUserClassifier:
@@ -104,6 +140,13 @@ def parse_args() -> argparse.Namespace:
     evaluate_parser.add_argument("--folds", type=int, default=5)
     evaluate_parser.add_argument("--only", nargs="+", choices=[*BASELINES, "tree", "forest"])
     evaluate_parser.set_defaults(handler=evaluate)
+
+    tune_parser = commands.add_parser("tune", help="grid-search decision tree and random forest hyperparameters")
+    tune_parser.add_argument("--folds", type=int, default=5)
+    tune_parser.add_argument("--only", nargs="+", choices=["tree", "forest"], help="models to tune")
+    tune_parser.add_argument("--tree-output", type=Path, default=config.TREE_GRID_RESULTS_PATH)
+    tune_parser.add_argument("--forest-output", type=Path, default=config.FOREST_GRID_RESULTS_PATH)
+    tune_parser.set_defaults(handler=tune)
 
     predict_parser = commands.add_parser("predict", help="fit on train.csv and write both submission files plus tree.png")
     predict_parser.add_argument("--tree-output", type=Path, default=config.SUBMISSION_TREE_PATH)

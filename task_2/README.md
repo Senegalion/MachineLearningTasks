@@ -18,12 +18,13 @@ The TMDB responses used to produce the submission are already cached in `resourc
 ```bash
 make fetch        # download movie details from TMDB into resources/tmdb/
 make evaluate     # 5-fold cross-validation on train.csv
+make tune         # grid-search decision tree and random forest hyperparameters
 make submission   # write submission_tree.csv, submission_forest.csv and tree.png
 make tree         # write tree.png
 make zip          # code.zip: source, data (movie/) and TMDB cache (resources/)
 ```
 
-`PYTHONPATH=src python3 -m movie_dt {fetch,evaluate,predict,draw} --help`.
+`PYTHONPATH=src python3 -m movie_dt {fetch,evaluate,tune,predict,draw} --help`.
 Input files live in `movie/` (`movie.csv`, `train.csv`, `task.csv`).
 
 ## Method
@@ -99,5 +100,6 @@ src/movie_dt/
   model.py          one classifier per user, baselines
   visualize.py      tree.png
   evaluation.py     metrics and per-user CV
+  tuning.py         scikit-learn grid search
   __main__.py       CLI
 ```

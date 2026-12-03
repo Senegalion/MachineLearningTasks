@@ -1,0 +1,435 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[english]{babel}
+\usepackage{lmodern}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{graphicx}
+\graphicspath{{figures/}{report/figures/}}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage[section]{placeins}
+\usepackage[hidelinks]{hyperref}
+
+\setlist{itemsep=1pt,topsep=3pt}
+
+\begin{document}
+
+% ---------------------------------------------------------------- title page
+\pagenumbering{gobble}
+\begin{titlepage}
+    \centering
+    \vspace*{5cm}
+    {\Huge\bfseries Machine Learning\par}
+    \vspace{0.6cm}
+    {\LARGE Laboratory Tasks\par}
+    \vspace{3cm}
+    {\large\bfseries Authors\par}
+    \vspace{0.4cm}
+    {\large Bartosz Nowacki \quad 264357\par}
+    \vspace{0.2cm}
+    {\large Łukasz Pelikan \quad 246946\par}
+    \vfill
+    {\large \today\par}
+\end{titlepage}
+\pagenumbering{arabic}
+
+% ---------------------------------------------------------------- task 1
+\section{Nearest neighbour approach (task 1)}
+
+\paragraph{Extracted features.}
+
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{@{}l X l@{}}
+    \toprule
+    Type & Features & Similarity \\
+    \midrule
+    set         & genres, keywords, top-8 cast, directors, writers, composers, production companies, countries & Jaccard index \\
+    categorical & original language, collection & equality ($1$/$0$) \\
+    numeric     & release year, runtime, vote average, $\log$ vote count, $\log$ budget & $1 - \min\!\left(1, |a-b| / s\right)$ \\
+    text        & tagline + overview & cosine of TF-IDF vectors \\
+    ratings     & centered ratings of the movie given by \emph{other} users & adjusted cosine \\
+    \bottomrule
+\end{tabularx}
+\end{center}
+
+\paragraph{Normalization.}
+For numeric features $s$ is the range between the $5$th and $95$th percentile of the feature
+(robust to outliers). Each per-feature similarity matrix $S_f$ is standardized with a z-score over
+its off-diagonal entries, so that features with different similarity distributions are comparable.
+
+\paragraph{Similarity measure.}
+The final similarity of movies $i$ and $j$ is the weighted average of standardized per-feature similarities:
+\[
+    \operatorname{sim}(i,j) = \frac{\sum_f w_f \, \tilde S_f(i,j)}{\sum_f w_f}.
+\]
+
+\paragraph{Collaborative feature.} 
+The \emph{rating-pattern} similarity (adjusted cosine
+between the vectors of mean-centered ratings a movie received from other users) is a collaborative
+signal and was therefore against the rules of the task, which we realized after submission. The user's own ratings are excluded from
+these vectors when predicting for that user. The rule-compliant variant \texttt{knn-tmdb-only} is
+reported in Table~\ref{tab:knn} for comparison.
+
+\paragraph{Prediction.}
+Ratings of the $k$ most similar movies rated by the user are aggregated by a vote, a median or a
+rounded mean, with uniform weights or weights $\exp(s - s_{\max})$ ($s$ -- neighbour's similarity,
+$s_{\max}$ -- similarity of the closest neighbour).
+
+\paragraph{Hyperparameters and their selection.}
+\begin{itemize}
+    \item \textbf{Feature weights $w_f$} (shared by all users) -- learned by coordinate ascent over
+          the grid $\{0, 0.5, 1, 2, 4\}$ (up to $3$ passes over all features), maximizing the mean
+          validation score of all users.
+    \item \textbf{Number of neighbours $k \in [1, 60]$ and the aggregation method} -- selected
+          separately for every user by leave-one-out validation on the user's ratings. The objective is
+          $\text{accuracy} - 0.01\cdot\text{MAE}$ (MAE acts as a tie-breaker) and scores are smoothed
+          with a moving average over $3$ neighbouring values of $k$, so that an isolated lucky $k$ is
+          not chosen.
+\end{itemize}
+The weight search kept only three components: the rating pattern ($w = 4$), the $\log$ vote count
+($w = 0.5$) and the overview text ($w = 0.5$); all other TMDB features received weight $0$.
+The selected values of $k$ vary strongly between users (mean $k \approx 23$); vote with uniform
+weights was the most often chosen aggregation ($123$ of $358$ users).
+
+\paragraph{Results.}
+Outer $5$-fold cross-validation (folds split within each user, hyperparameters selected only on the
+training folds). The submitted model is \texttt{knn-global-weights}.
+
+\begin{table}[ht]
+    \centering
+    \small
+    \caption{Nearest neighbour approach -- $5$-fold cross-validation on the training data (mean over folds).}
+    \label{tab:knn}
+    \begin{tabularx}{\textwidth}{@{}l X ccc@{}}
+        \toprule
+        Model & Description & Accuracy & MAE & RMSE \\
+        \midrule
+        \texttt{knn-tmdb-only}        & TMDB features only, learned weights, per-user $k$ & 0.4059 & 1.0282 & 1.5212 \\
+        \texttt{knn-equal-weights}    & all features, equal weights, per-user $k$        & 0.4096 & 1.0074 & 1.4956 \\
+        \texttt{knn-shared-k}         & learned weights, one $k$ and aggregation for all users & 0.4263 & 0.9757 & 1.4693 \\
+        \texttt{knn-global-weights}   & learned weights, per-user $k$ and aggregation    & \textbf{0.4296} & \textbf{0.9251} & \textbf{1.3945} \\
+        \texttt{knn-per-user-weights} & per-user weights and per-user $k$                & 0.4224 & 0.9479 & 1.4184 \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+\paragraph{Observations.}
+\begin{itemize}
+    \item Content features alone (\texttt{knn-tmdb-only}) give the weakest variant; each
+          TMDB feature alone reaches about $0.38$--$0.40$ accuracy in leave-one-out validation.
+    \item The rating-pattern similarity is the most informative component (highest learned weight).
+    \item Selecting $k$ and the aggregation per user improves the results, while additionally tuning
+          the feature weights per user overfits the $\sim\!90$ ratings available for each person.
+\end{itemize}
+
+% ---------------------------------------------------------------- task 2: decision tree
+\section{Decision tree approach (task 2)}
+
+\paragraph{Features.}
+Each movie is represented by $p = 626$ tabular TMDB features: one-hot indicators for genres,
+directors, and top-$3$ billed cast, plus seven numeric attributes (release year, runtime, vote
+average, vote count, budget, revenue, and revenue-to-budget ratio). Missing numeric values are
+imputed with the per-feature median.
+
+\paragraph{Tree induction.}
+A separate binary CART classifier is trained for each user on their $90$ rated movies:
+\begin{itemize}
+    \item \textbf{Split conditions:} axis-aligned thresholds $x_j \le t$, where $t$ is the midpoint
+          between consecutive distinct sorted values of feature $j$ ($t = 0.5$ for binary indicators).
+    \item \textbf{Impurity criterion:} the split maximizing Gini impurity decrease over the six
+          rating classes is chosen:
+          \[
+              \Delta G = G(S) - \frac{|S_L|}{|S|} G(S_L) - \frac{|S_R|}{|S|} G(S_R),
+              \qquad G(S) = 1 - \sum_{c=0}^{5} p_c^2.
+          \]
+    \item \textbf{Stopping criteria:} growth stops when a node is pure, reaches \texttt{max\_depth}
+          $= 2$, contains fewer than $\texttt{min\_samples\_split} = 32$ movies, every candidate
+          split produces a child with fewer than $\texttt{min\_samples\_leaf} = 16$ movies, or the
+          best Gini decrease is $\le 10^{-4}$.
+    \item \textbf{Leaf prediction:} majority rating class in the leaf; ties go to the class closest
+          to the leaf mean rating.
+\end{itemize}
+
+\paragraph{Hyperparameter selection.}
+The submitted model used \texttt{max\_depth} $= 2$, \texttt{min\_samples\_split} $= 32$,
+\texttt{min\_samples\_leaf} $= 16$, and \texttt{min\_impurity\_decrease} $= 10^{-4}$, chosen
+to limit overfitting on $90$ training movies per user ($0.3790$ CV accuracy, $0.6968$ accuracy
+$\pm 1$, $1.5813$ RMSE). After submission, a full $5$-fold per-user CV grid search over $150$
+configurations ($\texttt{max\_depth} \in \{1,2,3,4,6\}$, $\texttt{min\_samples\_split} \in
+\{4,8,16,32,48\}$, $\texttt{min\_samples\_leaf} \in \{2,4,8,16,24\}$, and
+$\texttt{min\_impurity\_decrease} \in \{10^{-4}, 10^{-2}\}$) confirmed that shallower or more
+heavily regularized trees generalize even better: a decision stump ($\texttt{max\_depth} = 1$)
+achieved the highest CV accuracy ($0.3986$), whereas deeper trees with small leaves overfit
+severely (dropping to $0.3397$ at depth~$6$). The two impurity thresholds produced virtually
+identical results across the grid.
+
+\begin{figure}[ht]
+    \centering
+    \includegraphics[width=0.66\textwidth]{tree.png}
+    \caption{Sample induced decision tree for user~19 (\texttt{max\_depth} $= 2$, \texttt{min\_samples\_leaf} $= 16$).}
+    \label{fig:dt}
+\end{figure}
+
+\paragraph{Results.}
+Table~\ref{tab:dt} summarizes representative configurations from the post-submission $5$-fold CV
+grid search alongside the submitted tree (Figure~\ref{fig:dt} shows the submitted tree for user~19).
+
+\begin{table}[ht]
+    \centering
+    \small
+    \caption{Decision tree approach -- representative $5$-fold CV configurations from the post-submission grid search (\texttt{min\_impurity\_decrease} $= 10^{-4}$, mean over folds).}
+    \label{tab:dt}
+    \begin{tabularx}{\textwidth}{@{}X ccc ccc@{}}
+        \toprule
+        Configuration & Depth & Min split & Min leaf & Accuracy & Acc.\ std & MAE \\
+        \midrule
+        Best post-submission (stump) & 1 & 4--48 &  2 & \textbf{0.3986} & 0.0026 & \textbf{1.0639} \\
+        Heavy leaf regularization    & 2 & 48    & 24 & 0.3955          & 0.0057 & 1.0750 \\
+        Larger split threshold       & 2 & 48    & 16 & 0.3858          & 0.0026 & 1.0886 \\
+        \textbf{Submitted model}     & 2 & 32    & 16 & 0.3790          & 0.0035 & 1.0944 \\
+        Deeper, same leaf constraint & 3 & 32    & 16 & 0.3771          & 0.0035 & 1.0989 \\
+        Forest-like single tree      & 4 &  8    &  4 & 0.3547          & 0.0046 & 1.1605 \\
+        Deepest (strong overfitting) & 6 &  8    &  4 & 0.3397          & 0.0040 & 1.1989 \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+% ---------------------------------------------------------------- task 2: random forest
+\section{Random forest approach (task 2)}
+
+\paragraph{Ensemble principles.}
+For each user, a random forest of $40$ binary CART trees is trained on the same $p = 626$ TMDB
+features. Diversity among ensemble members is assured in two ways:
+\begin{itemize}
+    \item \textbf{Bagging:} each tree is fitted on a bootstrap sample (sampling with replacement) of
+          the user's $90$ rated movies.
+    \item \textbf{Feature subsampling:} at every split, only $\lfloor\sqrt{p}\rfloor = 25$ randomly
+          selected features are evaluated.
+\end{itemize}
+Because averaging across $40$ trees reduces variance, individual trees are allowed to grow deeper
+(\texttt{max\_depth} $= 4$, \texttt{min\_samples\_split} $= 8$, \texttt{min\_samples\_leaf} $= 4$)
+than the standalone decision tree.
+
+\paragraph{Aggregation.}
+The forest predicts by majority vote across the $40$ trees; ties are broken by selecting the rating
+class closest to the mean of the $40$ tree predictions.
+
+\begin{figure}[ht]
+    \centering
+    \includegraphics[width=0.62\textwidth]{forest_tree_1.png}\\[6pt]
+    \includegraphics[width=0.96\textwidth]{forest_tree_2.png}
+    \caption{Two sample induced trees from the random forest for user~19, illustrating structural diversity caused by bootstrapping and random feature subsampling.}
+    \label{fig:rf}
+\end{figure}
+
+\paragraph{Hyperparameter selection and results.}
+The submission used the \texttt{ForestConfig} defaults ($40$ trees, \texttt{max\_depth} $= 4$,
+\texttt{min\_samples\_split} $= 8$, \texttt{min\_samples\_leaf} $= 4$, $\sqrt{p}$ features),
+achieving $0.4145$ CV accuracy ($0.7168$ accuracy $\pm 1$, $1.0333$ MAE, $1.5437$ RMSE) --
+improving over the submitted decision tree on every metric ($+3.55$\,pp accuracy). After
+submission, a $72$-configuration $5$-fold CV grid search over number of trees ($\{20,40,80\}$),
+depth ($\{2,4,6,8\}$), min split ($\{4,8,16\}$), and min leaf ($\{2,4,8\}$) showed that the
+ensemble is highly insensitive to hyperparameters: accuracy stays within $0.4102$--$0.4147$ across
+the entire grid, and the submitted model is within $0.0003$ of the best configuration
+(Table~\ref{tab:rf}).
+
+\begin{table}[ht]
+    \centering
+    \small
+    \caption{Random forest approach -- representative $5$-fold CV configurations from the post-submission grid search (\texttt{max\_features} $= \sqrt{p}$, mean over folds).}
+    \label{tab:rf}
+    \begin{tabularx}{\textwidth}{@{}X cccc ccc@{}}
+        \toprule
+        Configuration & Trees & Depth & Split & Leaf & Accuracy & Acc.\ std & MAE \\
+        \midrule
+        Best post-submission      & 40 & 4 & 16 & 4 & \textbf{0.4147} & 0.0032 & \textbf{1.0329} \\
+        Deeper trees              & 40 & 6 &  8 & 4 & 0.4147          & 0.0040 & 1.0336 \\
+        \textbf{Submitted model}  & 40 & 4 &  8 & 4 & 0.4145          & 0.0034 & 1.0333 \\
+        Larger ensemble           & 80 & 6 & 16 & 2 & 0.4142          & 0.0039 & 1.0349 \\
+        Shallow trees             & 40 & 2 & 16 & 8 & 0.4141          & 0.0046 & 1.0358 \\
+        Worst (small, deep trees) & 20 & 8 &  4 & 2 & 0.4102          & 0.0028 & 1.0393 \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+% ---------------------------------------------------------------- task 3: person similarity
+\section{Person similarity approach (task 3)}
+
+\paragraph{Comparing people.}
+This memory-based user--user approach uses only the rating matrix (no movie metadata). Two users
+$u, v$ are compared strictly on the set $M_{u,v}$ of movies rated by both, using four candidate
+similarity measures:
+\begin{itemize}
+    \item \texttt{exact}: fraction of shared movies with identical ratings,
+          $\frac{1}{|M_{u,v}|}\sum_{m \in M_{u,v}} \mathbf{1}[r_{u,m} = r_{v,m}]$;
+    \item \texttt{mae}: $1 - \frac{1}{5|M_{u,v}|}\sum_{m \in M_{u,v}} |r_{u,m} - r_{v,m}|$;
+    \item \texttt{mse}: $1 - \frac{1}{25|M_{u,v}|}\sum_{m \in M_{u,v}} (r_{u,m} - r_{v,m})^2$;
+    \item \texttt{pearson}: Pearson correlation of ratings on $M_{u,v}$.
+\end{itemize}
+Non-positive similarities and the user themselves are excluded.
+
+\paragraph{Movie evaluation.}
+To predict user $u$'s rating for movie $m$, the $k$ most similar users with positive similarity who
+have rated $m$ are selected. Each neighbour $v$ receives weight $w_v = \operatorname{sim}(u,v)^{\text{power}}$
+(higher \texttt{power} lets the closest neighbours dominate while distant ones only break ties).
+Four aggregation rules were evaluated: unweighted \texttt{mean}, \texttt{mean\_weighted}, unweighted
+\texttt{vote}, and \texttt{vote\_weighted}. Vote ties go to the rating closest to user $u$'s mode
+(then the lower rating); continuous means are rounded half-up and clipped to $0$--$5$. If no
+eligible neighbour rated $m$, the user's mode rating is returned.
+
+\paragraph{Hyperparameter selection.}
+A $5$-fold per-user CV grid search evaluated all $512$ combinations of similarity
+(\texttt{exact}, \texttt{mae}, \texttt{mse}, \texttt{pearson}), aggregation (\texttt{mean},
+\texttt{mean\_weighted}, \texttt{vote}, \texttt{vote\_weighted}), $k \in \{1, 2, 3, 5, 10, 20, 40, 80\}$,
+and $\text{power} \in \{1, 2, 4, 8\}$, maximizing exact accuracy. The winner (\texttt{exact},
+\texttt{vote\_weighted}, $k = 40$, $\text{power} = 4$) was used for submission.
+
+\paragraph{Results and observations.}
+Table~\ref{tab:ps} lists the best configuration for each similarity measure. \texttt{exact} with
+$\text{power} = 4$ strongly outperforms all alternatives because $105$ of the $358$ users have a
+near-copy who gave identical ratings on every shared movie (every pair shares at least $22$ movies).
+At $\text{power} = 1$, distant neighbours outvote these near-copies ($0.4749$ accuracy); raising
+$\text{power}$ to $2, 4, 8$ yields $0.5316$, $0.5511$, and $0.5432$. With $\text{power} = 4$,
+accuracy is stable across $k \in \{10, 20, 40, 80\}$ ($0.5467$--$0.5511$).
+
+\begin{table}[ht]
+    \centering
+    \small
+    \caption{Person similarity approach -- best $5$-fold CV configuration per similarity measure (mean over folds).}
+    \label{tab:ps}
+    \begin{tabularx}{\textwidth}{@{}l X cc ccc@{}}
+        \toprule
+        Similarity & Aggregation & $k$ & Power & Accuracy & Acc.\ std & MAE \\
+        \midrule
+        \texttt{exact}   & \texttt{vote\_weighted} & 40 & 4 & \textbf{0.5511} & 0.0036 & \textbf{0.7653} \\
+        \texttt{mae}     & \texttt{vote\_weighted} &  2 & 1 & 0.5212          & 0.0063 & 0.7962 \\
+        \texttt{mse}     & \texttt{vote\_weighted} &  2 & 1 & 0.4940          & 0.0066 & 0.8018 \\
+        \texttt{pearson} & \texttt{vote}           &  2 & 1 & 0.4449          & 0.0023 & 0.9279 \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+% ---------------------------------------------------------------- task 4: collaborative filtering
+\section{Collaborative filtering approach (task 4)}
+
+\paragraph{Model and training.}
+Matrix factorization learns $n$ latent features $x^m = (x^m_1,\dots,x^m_n)$ per movie and $n+1$
+parameters $p^r = (p^r_0, p^r_1,\dots,p^r_n)$ per user (with unregularized user bias $p^r_0$),
+predicting ratings as $f(x^m, p^r) = p^r_0 + \sum_{i=1}^{n} p^r_i x^m_i$. Both sets of parameters
+are learned jointly by minimizing the regularized squared-error cost over observed ratings
+($e^{r,m} = 1$):
+\[
+    Q = \frac{1}{2}\sum_{r,m:\, e^{r,m}=1}\bigl(f(x^m, p^r) - y^{r,m}\bigr)^2
+      + \frac{\lambda}{2}\left(\sum_{r}\sum_{i=1}^{n}(p^r_i)^2 + \sum_{m}\sum_{i=1}^{n}(x^m_i)^2\right).
+\]
+Training uses full-batch alternating gradient descent: each of the $5000$ iterations takes one
+gradient step on all $p^r$ ($p \leftarrow p - \alpha \nabla_p Q$), followed by one step on all
+$x^m$ ($x \leftarrow x - \alpha \nabla_x Q$) with learning rate $\alpha = 0.005$ ($Q$ decreases
+monotonically in every iteration). Parameters $x$ and $p_{1..n}$ are initialized from
+$\mathcal{N}(0, 0.1^2)$ to break symmetry, and $p_0 = 0$. Final predictions are rounded half-up and
+clipped to $0$--$5$.
+
+\paragraph{Generalization and hyperparameter selection.}
+Generalization is controlled by three hyperparameters tuned over $180$ configurations via $5$-fold
+per-user CV (optimizing exact accuracy): latent dimensionality $n \in \{1,2,3,5,8,10,12,15,20,50\}$,
+$L_2$ regularization $\lambda \in \{0, 0.5, 1, 2, 3, 5, 10, 20, 30\}$, and optional movie-mean
+normalization (subtracting each movie's training-fold mean before fitting and adding it back at
+prediction time). Table~\ref{tab:cf-grid} illustrates the bias--variance trade-off:
+\begin{itemize}
+    \item Without regularization ($\lambda = 0$), small $n$ underfits and large $n$ severely
+          overfits (accuracy peaks at $n = 8$ with $0.396$ and drops to $0.281$ at $n = 50$).
+    \item Increasing $\lambda$ counteracts overfitting at large $n$ (at $n = 50$, accuracy recovers
+          from $0.281$ to $0.373$ at $\lambda = 5$), whereas excessive regularization ($\lambda = 30$)
+          underfits all models to $\approx 0.328$.
+    \item Movie-mean normalization had negligible effect (best $0.3931$ with vs.\ $0.3964$ without).
+\end{itemize}
+The selected configuration is $n = 8$, $\lambda = 0$, without mean normalization; neighbouring
+settings ($n \in \{8,10,12\}$, $\lambda \in [0,3]$) all score $0.391$--$0.396$.
+
+\begin{table}[ht]
+    \centering
+    \small
+    \caption{Collaborative filtering -- $5$-fold CV accuracy across latent dimension $n$ and regularization $\lambda$ (without mean normalization).}
+    \label{tab:cf-grid}
+    \begin{tabular}{@{}r ccccccccc@{}}
+        \toprule
+        $n \setminus \lambda$ & 0 & 0.5 & 1 & 2 & 3 & 5 & 10 & 20 & 30 \\
+        \midrule
+        1  & 0.351 & 0.349 & 0.348 & 0.344 & 0.344 & 0.342 & 0.339 & 0.331 & 0.326 \\
+        3  & 0.369 & 0.367 & 0.366 & 0.365 & 0.364 & 0.361 & 0.351 & 0.336 & 0.328 \\
+        5  & 0.389 & 0.388 & 0.386 & 0.384 & 0.384 & 0.379 & 0.363 & 0.337 & 0.328 \\
+        \textbf{8} & \textbf{0.396} & 0.395 & 0.393 & 0.393 & 0.393 & 0.390 & 0.369 & 0.341 & 0.328 \\
+        12 & 0.387 & 0.386 & 0.390 & 0.391 & 0.392 & 0.391 & 0.371 & 0.341 & 0.328 \\
+        20 & 0.357 & 0.360 & 0.372 & 0.378 & 0.378 & 0.383 & 0.372 & 0.340 & 0.328 \\
+        50 & 0.281 & 0.333 & 0.345 & 0.366 & 0.371 & 0.373 & 0.363 & 0.340 & 0.328 \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+\begin{table}[ht]
+    \centering
+    \small
+    \caption{Collaborative filtering approach -- $5$-fold cross-validation of the selected model (mean over folds).}
+    \label{tab:cf}
+    \begin{tabularx}{\textwidth}{@{}l X cccc@{}}
+        \toprule
+        Model & Description & Accuracy & Acc.\ $\pm 1$ & MAE & RMSE \\
+        \midrule
+        \texttt{matrix-factorization} & $n = 8$, $\lambda = 0$, no mean norm. & 0.3964 & 0.7912 & 0.8821 & 1.2714 \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+% ---------------------------------------------------------------- summary
+\section{Summary and comparison of results}
+
+Table~\ref{tab:summary} compares all five submitted approaches on $5$-fold cross-validation and on
+the held-out test set (computed from the confusion matrices in \texttt{feedback*.txt}, $10\,740$
+predictions).
+
+\begin{table}[ht]
+    \centering
+    \small
+    \caption{Summary of validation ($5$-fold CV) and test (feedback) results across all tasks. Best test value in each column is bolded.}
+    \label{tab:summary}
+    \begin{tabularx}{\textwidth}{@{}X cccc cccc@{}}
+        \toprule
+        & \multicolumn{4}{c}{Validation ($5$-fold CV)} & \multicolumn{4}{c}{Test (feedback)} \\
+        \cmidrule(lr){2-5} \cmidrule(l){6-9}
+        Approach & Acc. & Acc.\,$\pm 1$ & MAE & RMSE & Acc. & Acc.\,$\pm 1$ & MAE & RMSE \\
+        \midrule
+        Task 1: Nearest neighbour$^*$ & 0.4296 & --     & 0.9251 & 1.3945 & 0.4411 & 0.7740 & 0.8902 & 1.3560 \\
+        Task 2: Decision tree         & 0.3790 & 0.6968 & 1.0944 & 1.5813 & 0.3791 & 0.6968 & 1.0903 & 1.5715 \\
+        Task 2: Random forest         & 0.4145 & 0.7168 & 1.0333 & 1.5437 & 0.4131 & 0.7165 & 1.0291 & 1.5322 \\
+        Task 3: Person similarity     & 0.5511 & --     & 0.7653 & --     & \textbf{0.5771} & 0.8040 & \textbf{0.7206} & 1.2608 \\
+        Task 4: Collab.\ filtering    & 0.3964 & 0.7912 & 0.8821 & 1.2714 & 0.4108 & \textbf{0.8082} & 0.8373 & \textbf{1.2119} \\
+        \bottomrule
+    \end{tabularx}
+    \vspace{2pt}
+    {\footnotesize $^*$Submitted model used collaborative rating-pattern similarity; rule-compliant \texttt{knn-tmdb-only} achieved $0.4059$ accuracy.}
+\end{table}
+
+\paragraph{Key conclusions.}
+\begin{itemize}
+    \item \textbf{CV-to-test consistency:} validation and test metrics agree closely across all
+          tasks. Collaborative models gain $1$--$2.6$\,pp on the test set because the final models
+          use all $90$ training ratings per user instead of $72$ in $5$-fold CV.
+    \item \textbf{Content vs.\ collaborative signals:} purely content-based models (decision tree,
+          random forest, and rule-compliant \texttt{knn-tmdb-only}) plateau around $38$--$41\%$
+          accuracy, showing that TMDB metadata alone captures individual taste only weakly. Ensembling
+          ($40$ trees in random forest) still yields a clear $+3.40$\,pp test gain over a single tree.
+    \item \textbf{Exact accuracy vs.\ continuous error:} person similarity dominates exact-match
+          accuracy ($57.71\%$) and MAE ($0.7206$) by exploiting near-duplicate users via
+          \texttt{exact} agreement and weighted voting ($\text{power} = 4$). In contrast, matrix
+          factorization minimizes squared error, pulling predictions toward intermediate values;
+          this lowers exact accuracy ($41.08\%$) while achieving the lowest RMSE ($1.2119$) and the
+          highest accuracy within $\pm 1$ ($80.82\%$) of all methods.
+\end{itemize}
+
+\end{document}
