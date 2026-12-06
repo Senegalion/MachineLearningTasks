@@ -14,6 +14,7 @@
 \usepackage{enumitem}
 \usepackage[section]{placeins}
 \usepackage[hidelinks]{hyperref}
+\usepackage{float}
 
 \setlist{itemsep=1pt,topsep=3pt}
 
@@ -34,12 +35,12 @@
     \vspace{0.2cm}
     {\large Łukasz Pelikan \quad 246946\par}
     \vfill
-    {\large \today\par}
+    {\large December 8, 2026\par}
 \end{titlepage}
 \pagenumbering{arabic}
 
 % ---------------------------------------------------------------- task 1
-\section{Nearest neighbour approach (task 1)}
+\section{Nearest neighbour approach}
 
 \paragraph{Extracted features.}
 
@@ -78,15 +79,15 @@ reported in Table~\ref{tab:knn} for comparison.
 
 \paragraph{Prediction.}
 Ratings of the $k$ most similar movies rated by the user are aggregated by a vote, a median or a
-rounded mean, with uniform weights or weights $\exp(s - s_{\max})$ ($s$ -- neighbour's similarity,
-$s_{\max}$ -- similarity of the closest neighbour).
+rounded mean, with uniform weights or weights $\exp(s - s_{\max})$ ($s$ - neighbour's similarity,
+$s_{\max}$ - similarity of the closest neighbour).
 
 \paragraph{Hyperparameters and their selection.}
 \begin{itemize}
-    \item \textbf{Feature weights $w_f$} (shared by all users) -- learned by coordinate ascent over
+    \item \textbf{Feature weights $w_f$} (shared by all users) - learned by coordinate ascent over
           the grid $\{0, 0.5, 1, 2, 4\}$ (up to $3$ passes over all features), maximizing the mean
           validation score of all users.
-    \item \textbf{Number of neighbours $k \in [1, 60]$ and the aggregation method} -- selected
+    \item \textbf{Number of neighbours $k \in [1, 60]$ and the aggregation method} - selected
           separately for every user by leave-one-out validation on the user's ratings. The objective is
           $\text{accuracy} - 0.01\cdot\text{MAE}$ (MAE acts as a tie-breaker) and scores are smoothed
           with a moving average over $3$ neighbouring values of $k$, so that an isolated lucky $k$ is
@@ -97,14 +98,15 @@ The weight search kept only three components: the rating pattern ($w = 4$), the 
 The selected values of $k$ vary strongly between users (mean $k \approx 23$); vote with uniform
 weights was the most often chosen aggregation ($123$ of $358$ users).
 
+\pagebreak
 \paragraph{Results.}
 Outer $5$-fold cross-validation (folds split within each user, hyperparameters selected only on the
 training folds). The submitted model is \texttt{knn-global-weights}.
 
-\begin{table}[ht]
+\begin{table}[H]
     \centering
     \small
-    \caption{Nearest neighbour approach -- $5$-fold cross-validation on the training data (mean over folds).}
+    \caption{Nearest neighbour approach - $5$-fold cross-validation on the training data (mean over folds).}
     \label{tab:knn}
     \begin{tabularx}{\textwidth}{@{}l X ccc@{}}
         \toprule
@@ -129,7 +131,7 @@ training folds). The submitted model is \texttt{knn-global-weights}.
 \end{itemize}
 
 % ---------------------------------------------------------------- task 2: decision tree
-\section{Decision tree approach (task 2)}
+\section{Decision tree approach}
 
 \paragraph{Features.}
 Each movie is represented by $p = 626$ tabular TMDB features: one-hot indicators for genres,
@@ -183,7 +185,7 @@ grid search alongside the submitted tree (Figure~\ref{fig:dt} shows the submitte
 \begin{table}[ht]
     \centering
     \small
-    \caption{Decision tree approach -- representative $5$-fold CV configurations from the post-submission grid search (\texttt{min\_impurity\_decrease} $= 10^{-4}$, mean over folds).}
+    \caption{Decision tree approach - representative $5$-fold CV configurations from the post-submission grid search (\texttt{min\_impurity\_decrease} $= 10^{-4}$, mean over folds).}
     \label{tab:dt}
     \begin{tabularx}{\textwidth}{@{}X ccc ccc@{}}
         \toprule
@@ -201,7 +203,7 @@ grid search alongside the submitted tree (Figure~\ref{fig:dt} shows the submitte
 \end{table}
 
 % ---------------------------------------------------------------- task 2: random forest
-\section{Random forest approach (task 2)}
+\section{Random forest approach}
 
 \paragraph{Ensemble principles.}
 For each user, a random forest of $40$ binary CART trees is trained on the same $p = 626$ TMDB
@@ -228,10 +230,11 @@ class closest to the mean of the $40$ tree predictions.
     \label{fig:rf}
 \end{figure}
 
+\pagebreak
 \paragraph{Hyperparameter selection and results.}
 The submission used the \texttt{ForestConfig} defaults ($40$ trees, \texttt{max\_depth} $= 4$,
 \texttt{min\_samples\_split} $= 8$, \texttt{min\_samples\_leaf} $= 4$, $\sqrt{p}$ features),
-achieving $0.4145$ CV accuracy ($0.7168$ accuracy $\pm 1$, $1.0333$ MAE, $1.5437$ RMSE) --
+achieving $0.4145$ CV accuracy ($0.7168$ accuracy $\pm 1$, $1.0333$ MAE, $1.5437$ RMSE) -
 improving over the submitted decision tree on every metric ($+3.55$\,pp accuracy). After
 submission, a $72$-configuration $5$-fold CV grid search over number of trees ($\{20,40,80\}$),
 depth ($\{2,4,6,8\}$), min split ($\{4,8,16\}$), and min leaf ($\{2,4,8\}$) showed that the
@@ -242,7 +245,7 @@ the entire grid, and the submitted model is within $0.0003$ of the best configur
 \begin{table}[ht]
     \centering
     \small
-    \caption{Random forest approach -- representative $5$-fold CV configurations from the post-submission grid search (\texttt{max\_features} $= \sqrt{p}$, mean over folds).}
+    \caption{Random forest approach - representative $5$-fold CV configurations from the post-submission grid search (\texttt{max\_features} $= \sqrt{p}$, mean over folds).}
     \label{tab:rf}
     \begin{tabularx}{\textwidth}{@{}X cccc ccc@{}}
         \toprule
@@ -259,7 +262,7 @@ the entire grid, and the submitted model is within $0.0003$ of the best configur
 \end{table}
 
 % ---------------------------------------------------------------- task 3: person similarity
-\section{Person similarity approach (task 3)}
+\section{Person similarity approach}
 
 \paragraph{Comparing people.}
 This memory-based user--user approach uses only the rating matrix (no movie metadata). Two users
@@ -301,7 +304,7 @@ accuracy is stable across $k \in \{10, 20, 40, 80\}$ ($0.5467$--$0.5511$).
 \begin{table}[ht]
     \centering
     \small
-    \caption{Person similarity approach -- best $5$-fold CV configuration per similarity measure (mean over folds).}
+    \caption{Person similarity approach - best $5$-fold CV configuration per similarity measure (mean over folds).}
     \label{tab:ps}
     \begin{tabularx}{\textwidth}{@{}l X cc ccc@{}}
         \toprule
@@ -316,7 +319,7 @@ accuracy is stable across $k \in \{10, 20, 40, 80\}$ ($0.5467$--$0.5511$).
 \end{table}
 
 % ---------------------------------------------------------------- task 4: collaborative filtering
-\section{Collaborative filtering approach (task 4)}
+\section{Collaborative filtering approach}
 
 \paragraph{Model and training.}
 Matrix factorization learns $n$ latent features $x^m = (x^m_1,\dots,x^m_n)$ per movie and $n+1$
@@ -355,7 +358,7 @@ settings ($n \in \{8,10,12\}$, $\lambda \in [0,3]$) all score $0.391$--$0.396$.
 \begin{table}[ht]
     \centering
     \small
-    \caption{Collaborative filtering -- $5$-fold CV accuracy across latent dimension $n$ and regularization $\lambda$ (without mean normalization).}
+    \caption{Collaborative filtering - $5$-fold CV accuracy across latent dimension $n$ and regularization $\lambda$ (without mean normalization).}
     \label{tab:cf-grid}
     \begin{tabular}{@{}r ccccccccc@{}}
         \toprule
@@ -375,7 +378,7 @@ settings ($n \in \{8,10,12\}$, $\lambda \in [0,3]$) all score $0.391$--$0.396$.
 \begin{table}[ht]
     \centering
     \small
-    \caption{Collaborative filtering approach -- $5$-fold cross-validation of the selected model (mean over folds).}
+    \caption{Collaborative filtering approach - $5$-fold cross-validation of the selected model (mean over folds).}
     \label{tab:cf}
     \begin{tabularx}{\textwidth}{@{}l X cccc@{}}
         \toprule
@@ -390,24 +393,23 @@ settings ($n \in \{8,10,12\}$, $\lambda \in [0,3]$) all score $0.391$--$0.396$.
 \section{Summary and comparison of results}
 
 Table~\ref{tab:summary} compares all five submitted approaches on $5$-fold cross-validation and on
-the held-out test set (computed from the confusion matrices in \texttt{feedback*.txt}, $10\,740$
-predictions).
+the submission test set.
 
 \begin{table}[ht]
     \centering
     \small
-    \caption{Summary of validation ($5$-fold CV) and test (feedback) results across all tasks. Best test value in each column is bolded.}
+    \caption{Summary of validation ($5$-fold CV) and test results across all tasks. Best test value in each column is bolded.}
     \label{tab:summary}
     \begin{tabularx}{\textwidth}{@{}X cccc cccc@{}}
         \toprule
-        & \multicolumn{4}{c}{Validation ($5$-fold CV)} & \multicolumn{4}{c}{Test (feedback)} \\
+        & \multicolumn{4}{c}{Validation ($5$-fold CV)} & \multicolumn{4}{c}{Test} \\
         \cmidrule(lr){2-5} \cmidrule(l){6-9}
         Approach & Acc. & Acc.\,$\pm 1$ & MAE & RMSE & Acc. & Acc.\,$\pm 1$ & MAE & RMSE \\
         \midrule
-        Task 1: Nearest neighbour$^*$ & 0.4296 & --     & 0.9251 & 1.3945 & 0.4411 & 0.7740 & 0.8902 & 1.3560 \\
+        Task 1: Nearest neighbour$^*$ & 0.4296 & -     & 0.9251 & 1.3945 & 0.4411 & 0.7740 & 0.8902 & 1.3560 \\
         Task 2: Decision tree         & 0.3790 & 0.6968 & 1.0944 & 1.5813 & 0.3791 & 0.6968 & 1.0903 & 1.5715 \\
         Task 2: Random forest         & 0.4145 & 0.7168 & 1.0333 & 1.5437 & 0.4131 & 0.7165 & 1.0291 & 1.5322 \\
-        Task 3: Person similarity     & 0.5511 & --     & 0.7653 & --     & \textbf{0.5771} & 0.8040 & \textbf{0.7206} & 1.2608 \\
+        Task 3: Person similarity     & 0.5511 & -     & 0.7653 & -     & \textbf{0.5771} & 0.8040 & \textbf{0.7206} & 1.2608 \\
         Task 4: Collab.\ filtering    & 0.3964 & 0.7912 & 0.8821 & 1.2714 & 0.4108 & \textbf{0.8082} & 0.8373 & \textbf{1.2119} \\
         \bottomrule
     \end{tabularx}
