@@ -1,8 +1,7 @@
 # Movie recommendations with per-user kNN
 
 Predicts how each user rates a movie (0–5) using a separate kNN model for every user. A movie is described
-only by features downloaded from [TMDB](https://www.themoviedb.org/); the submitted model does not use collaborative
-filtering, so the neighbours and their ratings always come from the user's own rated movies.
+only by features downloaded from [TMDB](https://www.themoviedb.org/).
 
 ## Setup
 
