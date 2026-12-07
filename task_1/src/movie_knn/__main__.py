@@ -80,7 +80,7 @@ def parse_args() -> argparse.Namespace:
     evaluate_parser.set_defaults(handler=evaluate)
 
     predict_parser = commands.add_parser("predict", help="fit on train.csv and fill in task.csv")
-    predict_parser.add_argument("--model", choices=list(EXPERIMENTS), default="knn-global-weights")
+    predict_parser.add_argument("--model", choices=list(EXPERIMENTS), default="knn-tmdb-only")
     predict_parser.add_argument("--output", type=Path, default=config.SUBMISSION_PATH)
     predict_parser.add_argument("--params", type=Path, help="optional CSV with the selected per-user hyperparameters")
     predict_parser.set_defaults(handler=predict)

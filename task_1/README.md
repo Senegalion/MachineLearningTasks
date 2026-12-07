@@ -1,8 +1,8 @@
 # Movie recommendations with per-user kNN
 
-Predicts how each user rates a movie (0–5) using a separate kNN model for every user. A movie is described by
-features downloaded from [TMDB](https://www.themoviedb.org/) and by the pattern of ratings it received from other
-users in `train.csv`.
+Predicts how each user rates a movie (0–5) using a separate kNN model for every user. A movie is described
+only by features downloaded from [TMDB](https://www.themoviedb.org/); the submitted model does not use collaborative
+filtering, so the neighbours and their ratings always come from the user's own rated movies.
 
 ## Setup
 
@@ -37,14 +37,14 @@ The input files are expected in `movie/` (`movie.csv`, `train.csv`, `task.csv`).
 | categorical | original language, collection                                                             | equality                                           |
 | numeric     | release year, runtime, vote average, vote count (log), budget (log)                       | `1 - |a - b| / spread`, spread = 5–95 percentile range |
 | text        | tagline + overview                                                                        | cosine of TF-IDF vectors                           |
-| ratings     | ratings of the movie by other users (centered by user mean)                               | adjusted cosine                                    |
 
 Each per-feature similarity matrix is standardized (z-score over off-diagonal entries), so the features have a
 comparable scale, and the movie similarity is their weighted average.
 
-The rating-pattern similarity for a user is always computed **without that user's ratings**. When predicting, the
-user's rating of the target movie is unknown; excluding the user's column makes leave-one-out validation reproduce
-that situation instead of leaking the held-out rating into the similarity.
+For comparison only, the other kNN variants in the results table add a collaborative component: a rating-pattern
+similarity (adjusted cosine of the ratings a movie received from other users, centered by user mean). It is computed
+without the ratings of the user being predicted, so leave-one-out validation does not leak the held-out rating.
+**It is not used in the submission.**
 
 ### Prediction
 
@@ -71,19 +71,21 @@ search never sees the evaluation fold.
 |------------------------|----------------------------------------------------------|----------|--------|--------|
 | `user-mode`            | baseline: user's most frequent rating                    | 0.4113   | 1.0526 | 1.5682 |
 | `user-mean`            | baseline: user's rounded mean rating                     | 0.3241   | 0.9721 | 1.2933 |
-| `knn-tmdb-only`        | TMDB features only, learned weights, per-user k          | 0.4059   | 1.0282 | 1.5212 |
-| `knn-equal-weights`    | all features with equal weights, per-user k              | 0.4096   | 1.0074 | 1.4956 |
-| `knn-shared-k`         | learned weights, one k and aggregation for all users     | 0.4263   | 0.9757 | 1.4693 |
-| `knn-global-weights`   | learned weights, per-user k and aggregation              | **0.4296** | **0.9251** | **1.3945** |
-| `knn-per-user-weights` | per-user weights and per-user k                          | 0.4224   | 0.9479 | 1.4184 |
+| `knn-tmdb-only` (submitted) | TMDB features only, learned weights, per-user k     | 0.4059   | 1.0282 | 1.5212 |
+| `knn-equal-weights`    | TMDB + rating pattern, equal weights, per-user k         | 0.4096   | 1.0074 | 1.4956 |
+| `knn-shared-k`         | TMDB + rating pattern, learned weights, one k and aggregation for all users | 0.4263   | 0.9757 | 1.4693 |
+| `knn-global-weights`   | TMDB + rating pattern, learned weights, per-user k and aggregation | **0.4296** | **0.9251** | **1.3945** |
+| `knn-per-user-weights` | TMDB + rating pattern, per-user weights and per-user k   | 0.4224   | 0.9479 | 1.4184 |
 
-`submission.csv` is produced with `knn-global-weights`. Observations:
+`submission.csv` is produced with `knn-tmdb-only`, the only kNN variant without collaborative filtering. Observations:
 
-* Content features from TMDB alone do not beat the per-user mode baseline: taste of a single user is hard to
+* Content features from TMDB alone do not beat the per-user mode baseline in accuracy, but they have a lower MAE and
+  RMSE: taste of a single user is hard to
   explain with genre, cast or year. Each of them alone scores about 0.38–0.40 in leave-one-out validation.
-* The rating-pattern similarity is the most informative component, and the weight search assigns it the highest
-  weight; of the TMDB features, vote count and the overview text are kept.
-* Choosing `k` and the aggregation per user helps, while also tuning feature weights per user overfits the 90
+* In the submitted model the weight search gives the highest weights to keywords, collection and budget, and drops
+  countries and the overview text.
+* Adding the rating-pattern similarity would raise accuracy to about 0.43, but that is collaborative filtering.
+* In the variants with the rating pattern, choosing `k` and the aggregation per user helps, while also tuning feature weights per user overfits the 90
   ratings available for each person.
 
 The selected per-user `k`, aggregation and feature weights are saved in `resources/user_params.csv`.
@@ -97,7 +99,7 @@ src/movie_knn/
   tmdb.py           TMDB API client with a local JSON cache
   features.py       feature extraction from TMDB data, per-feature similarity tensor
   similarity.py     similarity functions for set, categorical, numeric and text features
-  collaborative.py  rating-pattern similarity computed from the training ratings
+  collaborative.py  rating-pattern similarity, used only by the comparison variants
   knn.py            vectorized kNN prediction for all k and aggregation methods at once
   model.py          per-user kNN recommender with hyperparameter selection, baselines
   evaluation.py     metrics and per-user cross-validation
