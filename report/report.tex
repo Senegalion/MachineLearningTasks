@@ -137,7 +137,7 @@ training folds). The submitted model is \texttt{knn-global-weights}.
 Each movie is represented by $p = 626$ tabular TMDB features: one-hot indicators for genres,
 directors, and top-$3$ billed cast, plus seven numeric attributes (release year, runtime, vote
 average, vote count, budget, revenue, and revenue-to-budget ratio). Missing numeric values are
-imputed with the per-feature median.
+replaced with the per-feature median.
 
 \paragraph{Tree induction.}
 A separate binary CART classifier is trained for each user on their $90$ rated movies:
@@ -226,7 +226,7 @@ class closest to the mean of the $40$ tree predictions.
     \centering
     \includegraphics[width=0.62\textwidth]{forest_tree_1.png}\\[6pt]
     \includegraphics[width=0.96\textwidth]{forest_tree_2.png}
-    \caption{Two sample induced trees from the random forest for user~19, illustrating structural diversity caused by bootstrapping and random feature subsampling.}
+    \caption{Two sample induced trees from the random forest for user~19, illustrating structural diversity caused by bagging and random feature subsampling.}
     \label{fig:rf}
 \end{figure}
 
@@ -353,7 +353,7 @@ prediction time). Table~\ref{tab:cf-grid} illustrates the bias--variance trade-o
     \item Movie-mean normalization had negligible effect (best $0.3931$ with vs.\ $0.3964$ without).
 \end{itemize}
 The selected configuration is $n = 8$, $\lambda = 0$, without mean normalization; neighbouring
-settings ($n \in \{8,10,12\}$, $\lambda \in [0,3]$) all score $0.391$--$0.396$.
+settings ($n \in \{8,10,12\}$, $\lambda \in [0,3]$) all score $0.386$--$0.396$.
 
 \begin{table}[ht]
     \centering
@@ -365,10 +365,13 @@ settings ($n \in \{8,10,12\}$, $\lambda \in [0,3]$) all score $0.391$--$0.396$.
         $n \setminus \lambda$ & 0 & 0.5 & 1 & 2 & 3 & 5 & 10 & 20 & 30 \\
         \midrule
         1  & 0.351 & 0.349 & 0.348 & 0.344 & 0.344 & 0.342 & 0.339 & 0.331 & 0.326 \\
+        2  & 0.360 & 0.355 & 0.355 & 0.353 & 0.353 & 0.352 & 0.344 & 0.333 & 0.328 \\
         3  & 0.369 & 0.367 & 0.366 & 0.365 & 0.364 & 0.361 & 0.351 & 0.336 & 0.328 \\
         5  & 0.389 & 0.388 & 0.386 & 0.384 & 0.384 & 0.379 & 0.363 & 0.337 & 0.328 \\
         \textbf{8} & \textbf{0.396} & 0.395 & 0.393 & 0.393 & 0.393 & 0.390 & 0.369 & 0.341 & 0.328 \\
+        10 & 0.391 & 0.391 & 0.394 & 0.393 & 0.392 & 0.389 & 0.371 & 0.341 & 0.328 \\
         12 & 0.387 & 0.386 & 0.390 & 0.391 & 0.392 & 0.391 & 0.371 & 0.341 & 0.328 \\
+        15 & 0.376 & 0.381 & 0.385 & 0.386 & 0.392 & 0.386 & 0.371 & 0.340 & 0.328 \\
         20 & 0.357 & 0.360 & 0.372 & 0.378 & 0.378 & 0.383 & 0.372 & 0.340 & 0.328 \\
         50 & 0.281 & 0.333 & 0.345 & 0.366 & 0.371 & 0.373 & 0.363 & 0.340 & 0.328 \\
         \bottomrule
@@ -392,13 +395,10 @@ settings ($n \in \{8,10,12\}$, $\lambda \in [0,3]$) all score $0.391$--$0.396$.
 % ---------------------------------------------------------------- summary
 \section{Summary and comparison of results}
 
-Table~\ref{tab:summary} compares all five submitted approaches on $5$-fold cross-validation and on
-the submission test set.
-
-\begin{table}[ht]
+\begin{table}[H]
     \centering
     \small
-    \caption{Summary of validation ($5$-fold CV) and test results across all tasks. Best test value in each column is bolded.}
+    \caption{Summary of validation ($5$-fold CV) and submission test results across all tasks. Best test value in each column is bolded.}
     \label{tab:summary}
     \begin{tabularx}{\textwidth}{@{}X cccc cccc@{}}
         \toprule
