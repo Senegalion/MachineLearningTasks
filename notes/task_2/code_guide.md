@@ -32,7 +32,7 @@ All code lives in `task_2/src/movie_dt/`.
 | [data.py](../../task_2/src/movie_dt/data.py) | Read `movie.csv`, `train.csv`, `task.csv` and write `submission_*.csv`. | `load_movies`, `load_train`, `load_task`, `save_submission` |
 | [tmdb.py](../../task_2/src/movie_dt/tmdb.py) | Download movie metadata JSONs from TMDB API (with retry/backoff) and read them from disk cache. | `TMDBClient`, `fetch_movies`, `load_cached` |
 | [features.py](../../task_2/src/movie_dt/features.py) | Convert 200 TMDB JSONs into a clean `(200, 626)` `float64` matrix (`TabularFeatures`). | `extract_features`, `_one_hot`, `_fill_numeric`, `TabularFeatures` |
-| [tree.py](../../task_2/src/movie_dt/tree.py) | **Core ML algorithms from scratch**: Gini impurity, vectorized split search, `DecisionTree`, `RandomForest`, majority voting. | `gini`, `_best_split`, `DecisionTree`, `RandomForest`, `majority_vote` |
+| [tree.py](../../task_2/src/movie_dt/tree.py) | **Core ML algorithms from scratch**: Gini impurity, loop-based split search helpers, `DecisionTree`, `RandomForest`, majority voting. | `gini`, `_best_split`, `_best_split_for_feature`, `_gini_gain`, `DecisionTree`, `RandomForest`, `majority_vote` |
 | [model.py](../../task_2/src/movie_dt/model.py) | Wraps `DecisionTree` / `RandomForest` into one model per user, plus two simple baselines. | `PerUserClassifier`, `UserModeBaseline`, `UserMeanBaseline` |
 | [evaluation.py](../../task_2/src/movie_dt/evaluation.py) | 5-fold cross-validation split *within each user*, plus accuracy, accuracy ±1, MAE, RMSE. | `per_user_folds`, `cross_validate`, `metrics` |
 | [tuning.py](../../task_2/src/movie_dt/tuning.py) | Wraps `PerUserClassifier` as a scikit-learn estimator so `GridSearchCV` can search hyperparameters in parallel. | `_PerUserEstimator`, `search`, `results_table` |
@@ -87,107 +87,67 @@ This is the heart of the project and where the trickiest NumPy code lives.
 
 #### 5.1 Impurity & Leaf Prediction Helpers
 - **[`gini(counts)`](../../task_2/src/movie_dt/tree.py#L12-L18)**:
-  Computes Gini impurity $G = 1 - \sum_{c=0}^{5} p_c^2$.
-  Instead of `np.sum(probabilities ** 2)`, it writes `np.dot(probabilities, probabilities)` — the dot product of a vector with itself is $\sum p_c^2$.
-- **[`majority_from_counts(counts, mean)`](../../task_2/src/movie_dt/tree.py#L21-L24)**:
-  Finds the predicted rating for a tree node:
-  - `counts` has length 6 where index `c` is the count of rating `c`.
-  - `tied = np.flatnonzero(counts == counts.max())` gives all ratings tied for the highest count.
-  - `tied[np.argmin(np.abs(tied - mean))]` breaks ties by picking the tied rating closest to the node's average rating `mean`.
-- **[`majority_vote(predictions)`](../../task_2/src/movie_dt/tree.py#L27-L35)**:
-  Vectorized version of the exact same majority-with-mean-tiebreak rule, used by `RandomForest.predict()` across all 40 trees and all query movies at once:
-  - Input `predictions`: shape `(40, M)` (40 trees × `M` movies).
-  - `counts`: shape `(6, M)` — how many trees voted for each rating `0..5` on each movie.
-  - `means`: shape `(M,)` — mean vote across the 40 trees for each movie.
-  - `scores = np.where(counts == best, -np.abs(CLASSES[:, None] - means), -np.inf)`:
-    - Non-winning classes get `-inf` (eliminated).
-    - Tied winning classes get `-|label - mean|` (higher = closer to mean).
-  - `CLASSES[scores.argmax(axis=0)]` picks the winner per movie.
+  Computes Gini impurity $G = 1 - \sum_{c=0}^{5} p_c^2$ directly via `1.0 - sum(p ** 2 for p in probabilities)`.
+- **[`majority_from_counts(counts, mean)`](../../task_2/src/movie_dt/tree.py#L22-L26)**:
+  Finds the predicted rating for a tree node in plain Python:
+  - Finds `max_count = max(counts)` and collects all `tied` ratings whose count equals `max_count` via `enumerate(counts)`.
+  - Uses `min(tied, key=lambda rating: abs(rating - mean))` to break ties by picking the tied rating closest to `mean`.
+- **[`majority_vote(predictions)`](../../task_2/src/movie_dt/tree.py#L265-L274)**:
+  Loops over each sample column `i` in `predictions` (shape `(40, M)`), counts votes across the 40 trees with `np.bincount(sample_votes, minlength=6)`, and delegates directly to `majority_from_counts(...)` so tree leaves and forest voting share the exact same majority-with-mean-tiebreak logic.
 
-#### 5.2 The Vectorized Split Finder — [`_best_split()`](../../task_2/src/movie_dt/tree.py#L63-L107)
+#### 5.2 The Split Finder — [`_best_split()`](../../task_2/src/movie_dt/tree.py#L138-L176) and Its Helpers
 
-**Why does this function look scary?**
-A textbook implementation writes two nested Python loops:
-```python
-for each candidate feature j:
-    sort samples by x[:, j]
-    for each split position i between 0 and N-2:
-        compute left_gini, right_gini, gain
-```
-In Python, looping over 626 features × 89 cuts × 358 users × 40 trees × 5 folds would be very slow. So `_best_split` computes **every feature and every cut position simultaneously** using 2D and 3D NumPy arrays.
+Finding the best split at a node is broken into 4 small, single-purpose functions:
 
-Let `N = n_samples`, `F = len(feature_indices)` (`626` for single tree, `25` for random forest), `C = 6` classes.
+1. **[`_sort_feature(values, y)`](../../task_2/src/movie_dt/tree.py#L64-L67)**:
+   Sorts one 1D feature column ascending with `np.argsort(values, kind="mergesort")` and reorders both `values` and `y` in the exact same order.
+2. **[`_gini_gain(parent_gini, left_counts, right_counts, n_left, n_right)`](../../task_2/src/movie_dt/tree.py#L70-L81)**:
+   Computes the standard CART weighted Gini impurity decrease directly from the left and right class count lists:
+   $$\Delta G = G(\text{parent}) - \frac{N_L \cdot G(\text{left}) + N_R \cdot G(\text{right})}{N_L + N_R}$$
+3. **[`_best_split_for_feature(...)`](../../task_2/src/movie_dt/tree.py#L84-L135)**:
+   Finds the best `(gain, threshold)` for a single feature using a single left-to-right sweep:
+   - Calls `_sort_feature(values, y)`. If `sorted_values[0] == sorted_values[-1]` (all values are identical, e.g., an actor who appears in none of this user's movies), exits immediately.
+   - Initializes `left_counts = [0, 0, 0, 0, 0, 0]` and `right_counts = parent_counts.copy()` (everyone starts on the right side).
+   - Loops `i` from `0` to `n_samples - 2`:
+     - Moves sample `i` from right to left: `left_counts[label] += 1`, `right_counts[label] -= 1`.
+     - Skips if `n_left < min_leaf`; breaks early once `n_right < min_leaf`.
+     - Skips if `sorted_values_list[i] == sorted_values_list[i + 1]` (you cannot separate two identical feature values with `<= threshold`).
+     - Calls `_gini_gain(...)`; if it beats `best_gain`, saves the midpoint threshold `0.5 * (val[i] + val[i + 1])`.
+       - For any `0/1` binary feature (genre, director, cast), the only valid transition is `0 -> 1`, giving threshold `0.5 * (0 + 1) = 0.5`.
+4. **[`_best_split(...)`](../../task_2/src/movie_dt/tree.py#L138-L176)**:
+   Computes `parent_counts` and `parent_gini` once, loops over `feature_indices`, calls `_best_split_for_feature(...)` on each candidate feature column `x[:, feature_idx]`, tracks the overall best `(gain, feature, threshold)`, and returns `(best_feature, best_threshold)` only if `best_gain > min_decrease` (otherwise `None`, making the node a leaf).
 
-##### Tiny Worked Example (`N = 4` movies, `F = 2` features, `min_leaf = 1`, `C = 2` classes `0/1`)
-Suppose a node has 4 movies:
-- Labels: `y = [0, 1, 0, 1]` → `parent_counts = [2, 2]`, `parent_gini = 1 - (0.5^2 + 0.5^2) = 0.5`.
-- Feature matrix `subset` (shape `4 × 2`):
-  - Feature 0 (`year`): `[2000, 1990, 2010, 1995]`
-  - Feature 1 (`genre:Action`): `[0, 1, 0, 1]`
+##### Tiny Worked Example (`N = 4` movies, `min_leaf = 1`, binary labels `0/1`)
+Suppose a node has 4 movies with `y = [0, 1, 0, 1]` (`parent_counts = [2, 2]`, `parent_gini = 0.5`) and `genre:Action = [0, 1, 0, 1]`:
+- `_sort_feature` produces `sorted_values = [0, 0, 1, 1]` and `sorted_y = [0, 0, 1, 1]`.
+- Start: `left_counts = [0, 0]`, `right_counts = [2, 2]`.
+- `i = 0` (`val=0`, `label=0`): `left=[1, 0]`, `right=[1, 2]`. Next value is also `0` (`0 == 0`), so **skip**.
+- `i = 1` (`val=0`, `label=0`): `left=[2, 0]`, `right=[0, 2]`. Next value is `1` (`0 != 1`), so **evaluate**:
+  - `left_gini = 0`, `right_gini = 0`, `gain = 0.5 - 0 = 0.5`.
+  - `threshold = 0.5 * (0 + 1) = 0.5`. New best!
+- `i = 2` (`val=1`, `label=1`): `left=[2, 1]`, `right=[0, 1]`. Next value is also `1` (`1 == 1`), so **skip**.
+- Returns `(0.5, 0.5)`.
 
-Now follow [`_best_split()`](../../task_2/src/movie_dt/tree.py#L74-L107) line by line:
-
-1. **Sort every feature column independently (lines 77–80)**:
-   - `order = np.argsort(subset, axis=0, kind="mergesort")` (shape `4 × 2`):
-     - Col 0 sorted row indices: `[1, 3, 0, 2]` (years `1990, 1995, 2000, 2010`)
-     - Col 1 sorted row indices: `[0, 2, 1, 3]` (flags `0, 0, 1, 1`)
-   - `sorted_values = np.take_along_axis(subset, order, axis=0)`:
-     - Col 0: `[1990, 1995, 2000, 2010]`
-     - Col 1: `[0, 0, 1, 1]`
-   - `sorted_y = y[order]` (shape `4 × 2`):
-     - Col 0 labels in sorted-year order: `[1, 1, 0, 0]`
-     - Col 1 labels in sorted-Action order: `[0, 0, 1, 1]`
-
-2. **Count classes on the left of every possible cut using `cumsum` (lines 83–88)**:
-   For each class `c`, `(sorted_y == c).cumsum(axis=0)` runs a running total down each column:
-   - Class `0` cumulative counts on Col 1 (`[0, 0, 1, 1]`): `[1, 2, 2, 2]`
-   - Class `1` cumulative counts on Col 1 (`[0, 0, 1, 1]`): `[0, 0, 1, 2]`
-   - Stacking all classes gives `left` of shape `(C, N, F)`.
-   - Slicing `left_at_cut = left[:, :-1, :]` drops the bottom row (you can't cut after the last sample because the right side would be empty) → shape `(C, N-1, F)`.
-     - Cut index `i` means: *"rows `0..i` go LEFT (`i+1` samples), rows `i+1..N-1` go RIGHT (`N-1-i` samples)."*
-   - `right_at_cut = parent_counts[:, None, None] - left_at_cut`: total counts minus left counts = right counts!
-   - `n_left` = `[[1], [2], [3]]` (shape `(N-1, 1)`), `n_right` = `[[3], [2], [1]]`.
-
-3. **Compute Gini gain for every `(cut, feature)` pair at once (lines 90–92)**:
-   - `left_gini = 1.0 - np.sum((left_at_cut / n_left) ** 2, axis=0)` → shape `(N-1, F)`.
-   - `right_gini = 1.0 - np.sum((right_at_cut / n_right) ** 2, axis=0)` → shape `(N-1, F)`.
-   - `gain = parent_gini - (n_left * left_gini + n_right * right_gini) / n_samples` → shape `(N-1, F)`.
-   - At cut `i = 1` (after 2 samples), both Col 0 and Col 1 split into pure `[1,1]` / `[0,0]`, so `left_gini = 0`, `right_gini = 0`, `gain = 0.5`.
-
-4. **Invalidate illegal cuts (lines 95–98)**:
-   - `valid = sorted_values[:-1] != sorted_values[1:]`:
-     You **cannot** split between two equal values! On Col 1 (`[0, 0, 1, 1]`), `valid` is `[False, True, False]`, because `0 == 0` at cut 0 and `1 == 1` at cut 2. Only cut 1 (between `0` and `1`) is legal!
-   - `valid[: min_leaf - 1] = False`: forbids cuts with `< min_leaf` samples on the left.
-   - `valid[n_samples - min_leaf :] = False`: forbids cuts with `< min_leaf` samples on the right.
-   - `gain = np.where(valid, gain, -np.inf)`: illegal cuts become `-inf` so `argmax` ignores them.
-
-5. **Pick winner & compute midpoint threshold (lines 100–107)**:
-   - `np.argmax(gain)` finds the flat index of the single largest entry in the 2D `gain` matrix; `np.unravel_index(..., gain.shape)` converts it back to `(row, column)`.
-   - If `best_gain` isn't finite (no valid cut existed) or `best_gain <= min_decrease`, return `None` (node stays a leaf).
-   - Threshold is the midpoint `0.5 * (sorted_values[row, column] + sorted_values[row + 1, column])`.
-     - For a `0/1` binary feature, this is always `0.5 * (0 + 1) = 0.5`, so `x_j <= 0.5` means *"does NOT have this genre/director/actor"* and `> 0.5` means *"DOES have it"*.
-   - Finally maps local `column` back to the global feature index via `int(feature_indices[column])`.
-
-#### 5.3 Growing & Predicting a `DecisionTree` ([tree.py](../../task_2/src/movie_dt/tree.py#L110-L169))
-- [`_grow(x, y, depth)`](../../task_2/src/movie_dt/tree.py#L132-L161):
-  1. Creates a [`Node`](../../task_2/src/movie_dt/tree.py#L39-L50) immediately populated with its majority-class prediction, sample count, and class histogram (so returning it early makes it a leaf — `node.is_leaf` simply checks `self.left is None`).
+#### 5.3 Growing & Predicting a `DecisionTree` ([tree.py](../../task_2/src/movie_dt/tree.py#L179-L239))
+- [`_grow(x, y, depth)`](../../task_2/src/movie_dt/tree.py#L201-L231):
+  1. Creates a [`Node`](../../task_2/src/movie_dt/tree.py#L40-L51) immediately populated with its majority-class prediction, sample count, and class histogram (so returning it early makes it a leaf — `node.is_leaf` simply checks `self.left is None`).
   2. **Pre-split stopping criteria**: stops if node is pure (`counts.max() == len(y)`), `depth >= max_depth`, or `len(y) < min_samples_split`.
   3. **Feature selection**:
      - Single tree (`max_features=None`): uses all `626` features (`np.arange(n_features)`).
      - Random forest (`max_features="sqrt"`): randomly picks `int(sqrt(626)) = 25` distinct features via `self.rng.choice(n_features, size=25, replace=False)`.
   4. Calls `_best_split(...)`. If `None`, returns leaf.
   5. Splits data with boolean mask `left_mask = x[:, feature] <= threshold`, double-checks both sides have `>= min_samples_leaf`, and recursively builds `node.left` (`x[left_mask]`) and `node.right` (`x[~left_mask]`) at `depth + 1`.
-- [`predict(x)`](../../task_2/src/movie_dt/tree.py#L121-L122) & [`_predict_one(row)`](../../task_2/src/movie_dt/tree.py#L124-L130):
+- [`predict(x)`](../../task_2/src/movie_dt/tree.py#L190-L191) & [`_predict_one(row)`](../../task_2/src/movie_dt/tree.py#L193-L199):
   Walks from `self.root_` down to a leaf testing `row[node.feature_index] <= node.threshold` and collects predictions into a 1D integer NumPy array via `np.fromiter`.
 
-#### 5.4 `RandomForest` ([tree.py](../../task_2/src/movie_dt/tree.py#L173-L202))
-- [`ForestConfig`](../../task_2/src/movie_dt/tree.py#L173-L178) inherits from `TreeConfig` and overrides defaults (`max_depth=4`, `min_samples_split=8`, `min_samples_leaf=4`, `n_estimators=40`, `max_features="sqrt"`).
-- [`RandomForest.fit(x, y)`](../../task_2/src/movie_dt/tree.py#L186-L198):
+#### 5.4 `RandomForest` ([tree.py](../../task_2/src/movie_dt/tree.py#L243-L272))
+- [`ForestConfig`](../../task_2/src/movie_dt/tree.py#L243-L248) inherits from `TreeConfig` and overrides defaults (`max_depth=4`, `min_samples_split=8`, `min_samples_leaf=4`, `n_estimators=40`, `max_features="sqrt"`).
+- [`RandomForest.fit(x, y)`](../../task_2/src/movie_dt/tree.py#L256-L268):
   - Diversity comes from **two mechanisms**:
     1. **Bagging (bootstrap sampling)**: each of the 40 trees gets `n` indices drawn *with replacement* (`sample = tree_rng.integers(0, n, size=n)`), so each tree sees a slightly different ~63% subset of the user's 90 movies (with duplicates).
     2. **Random feature subspaces**: because `self.config.max_features == "sqrt"`, every split inside every tree only looks at 25 randomly chosen features out of 626.
   - Each tree gets its own child RNG seeded from the forest's RNG for reproducibility.
-- [`RandomForest.predict(x)`](../../task_2/src/movie_dt/tree.py#L200-L202):
+- [`RandomForest.predict(x)`](../../task_2/src/movie_dt/tree.py#L270-L272):
   Calls `tree.predict(x)` on all 40 trees, stacks results into shape `(40, len(x))`, and aggregates via `majority_vote(votes)`.
 
 ---
@@ -244,20 +204,12 @@ Keep this table handy if your professor points at an obscure line and asks *"wha
 
 | Expression | Where | Plain-English Meaning |
 |---|---|---|
-| `np.dot(p, p)` | [tree.py:18](../../task_2/src/movie_dt/tree.py#L18) | Sum of squared elements $\sum p_c^2$ (used for Gini $1 - \sum p_c^2$). |
-| `np.bincount(y, minlength=6)` | [tree.py:74](../../task_2/src/movie_dt/tree.py#L74), [133](../../task_2/src/movie_dt/tree.py#L133) | Counts occurrences of integers `0, 1, 2, 3, 4, 5` in `y`. `minlength=6` pads trailing zeros so the output is always length 6 even if no movie got rating 5. |
-| `np.flatnonzero(cond)` | [tree.py:23](../../task_2/src/movie_dt/tree.py#L23) | Returns a 1D array of indices where `cond` is `True`. Used to find all class indices tied for the maximum count. |
-| `np.argsort(subset, axis=0, kind="mergesort")` | [tree.py:78](../../task_2/src/movie_dt/tree.py#L78) | Returns row indices that would sort each column independently from smallest to largest. `"mergesort"` is stable (deterministic on ties). |
-| `np.take_along_axis(subset, order, axis=0)` | [tree.py:79](../../task_2/src/movie_dt/tree.py#L79) | Applies the per-column index matrix `order` to `subset`, producing the sorted feature values per column. |
-| `y[order]` | [tree.py:80](../../task_2/src/movie_dt/tree.py#L80) | Fancy indexing: indexes 1D vector `y` (`(N,)`) with 2D index array `order` (`(N, F)`) to produce a `(N, F)` array of labels reordered to match each sorted feature column. |
-| `(sorted_y == label).cumsum(axis=0)` | [tree.py:83](../../task_2/src/movie_dt/tree.py#L83) | Running count down each column of how many samples so far have rating `label`. Gives left-child class counts at every cut without a loop. |
-| `np.stack([...], axis=0)` | [tree.py:30](../../task_2/src/movie_dt/tree.py#L30), [83](../../task_2/src/movie_dt/tree.py#L83), [201](../../task_2/src/movie_dt/tree.py#L201) | Stacks a list of identically shaped arrays along a new leading axis (e.g., 6 arrays of `(N, F)` → `(6, N, F)`, or 40 trees of `(M,)` → `(40, M)`). |
-| `arr[:, None]` / `arr[:, None, None]` | [tree.py:34](../../task_2/src/movie_dt/tree.py#L34), [84](../../task_2/src/movie_dt/tree.py#L84), [88](../../task_2/src/movie_dt/tree.py#L88) | Inserts size-1 dimensions so NumPy **broadcasting** can add/subtract/divide arrays of different dimensions without copying data (e.g. `(6, 1, 1) - (6, N-1, F)`). |
-| `np.where(cond, a, b)` | [features.py:97](../../task_2/src/movie_dt/features.py#L97), [tree.py:34](../../task_2/src/movie_dt/tree.py#L34), [98](../../task_2/src/movie_dt/tree.py#L98) | Element-wise ternary operator: picks from `a` where `cond` is `True`, else from `b`. |
-| `np.unravel_index(int(np.argmax(gain)), gain.shape)` | [tree.py:100](../../task_2/src/movie_dt/tree.py#L100) | `argmax` flattens 2D `gain` and returns a single 1D index; `unravel_index` converts that back into `(cut_row, feature_col)`. |
-| `np.fromiter(gen, dtype=int, count=len(x))` | [tree.py:122](../../task_2/src/movie_dt/tree.py#L122) | Builds a 1D NumPy array directly from a generator expression, pre-allocating `count` ints. |
-| `rng.choice(p, size=k, replace=False)` | [tree.py:144](../../task_2/src/movie_dt/tree.py#L144) | Draws `k` distinct random feature indices **without replacement** (random feature subspace in Random Forest). |
-| `rng.integers(0, n, size=n)` | [tree.py:194](../../task_2/src/movie_dt/tree.py#L194) | Draws `n` random sample indices **with replacement** (bootstrap sample in Random Forest). |
+| `np.bincount(y, minlength=6)` | [tree.py:139](../../task_2/src/movie_dt/tree.py#L139), [192](../../task_2/src/movie_dt/tree.py#L192), [271](../../task_2/src/movie_dt/tree.py#L271) | Counts occurrences of integers `0, 1, 2, 3, 4, 5` in `y`. `minlength=6` pads trailing zeros so the output is always length 6 even if no movie got rating 5. |
+| `np.argsort(values, kind="mergesort")` | [tree.py:57](../../task_2/src/movie_dt/tree.py#L57) | Returns the index order that sorts a 1D feature column ascending. `"mergesort"` is stable (deterministic on ties). |
+| `np.where(cond, a, b)` | [features.py:97](../../task_2/src/movie_dt/features.py#L97) | Element-wise ternary operator: picks from `a` where `cond` is `True`, else from `b`. |
+| `np.fromiter(gen, dtype=int, count=len(x))` | [tree.py:182](../../task_2/src/movie_dt/tree.py#L182) | Builds a 1D NumPy array directly from a generator expression, pre-allocating `count` ints. |
+| `rng.choice(p, size=k, replace=False)` | [tree.py:205](../../task_2/src/movie_dt/tree.py#L205) | Draws `k` distinct random feature indices **without replacement** (random feature subspace in Random Forest). |
+| `rng.integers(0, n, size=n)` | [tree.py:254](../../task_2/src/movie_dt/tree.py#L254) | Draws `n` random sample indices **with replacement** (bootstrap sample in Random Forest). |
 | `np.nanmedian(x)` | [features.py:94](../../task_2/src/movie_dt/features.py#L94) | Median ignoring `NaN` values. |
 | `np.column_stack(blocks)` | [features.py:138](../../task_2/src/movie_dt/features.py#L138) | Concatenates 1D and 2D arrays side-by-side into one 2D matrix. |
 | `groupby("user_id")["id"].transform(lambda ids: rng.permutation(len(ids)))` | [evaluation.py:31](../../task_2/src/movie_dt/evaluation.py#L31) | Inside each user group, generates a random shuffle of `0..len-1` and returns a Series aligned with the original DataFrame index. |
@@ -275,10 +227,10 @@ These align directly with the hints in [TASK.md](../../task_2/TASK.md):
 2. **How are split conditions selected?**
    Greedy maximization of **Gini impurity decrease (Gini gain)**:
    $$\Delta G = G(\text{parent}) - \frac{N_L}{N} G(\text{left}) - \frac{N_R}{N} G(\text{right}), \quad G(S) = 1 - \sum_{c=0}^{5} p_c^2$$
-   Computed over all candidate features and cut points in [`_best_split()`](../../task_2/src/movie_dt/tree.py#L63-L107).
+   Computed over all candidate features and cut points in [`_best_split()`](../../task_2/src/movie_dt/tree.py#L138-L176) and [`_best_split_for_feature()`](../../task_2/src/movie_dt/tree.py#L84-L135).
 
 3. **When does tree induction stop?**
-   A node becomes a leaf if **any** of these hold ([`DecisionTree._grow`](../../task_2/src/movie_dt/tree.py#L132-L161) and [`_best_split`](../../task_2/src/movie_dt/tree.py#L63-L107)):
+   A node becomes a leaf if **any** of these hold ([`DecisionTree._grow`](../../task_2/src/movie_dt/tree.py#L201-L231) and [`_best_split`](../../task_2/src/movie_dt/tree.py#L138-L176)):
    - Node is pure (all samples have the same rating).
    - `depth >= max_depth` (`2` for single tree, `4` for forest).
    - `n_samples < min_samples_split` (`32` for single tree, `8` for forest).

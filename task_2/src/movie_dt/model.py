@@ -35,7 +35,12 @@ class PerUserClassifier:
             user_id = int(user_id)
             x = self.content.rows(rows["movie_id"].to_numpy())
             y = rows["rating"].to_numpy(dtype=int)
-            self.models_[user_id] = self._make_estimator().fit(x, y)
+
+            if self.config.kind == "forest":
+                self.models_[user_id] = RandomForest(self.config.forest).fit(x, y)
+            else: 
+                self.models_[user_id] = DecisionTree(self.config.tree).fit(x, y)
+        
         return self
 
     def predict(self, queries: pd.DataFrame) -> pd.Series:
@@ -47,13 +52,8 @@ class PerUserClassifier:
                 continue
             x = self.content.rows(rows["movie_id"].to_numpy())
             predictions.loc[rows.index] = self.models_[user_id].predict(x)
+        
         return predictions
-
-    def _make_estimator(self) -> DecisionTree | RandomForest:
-        if self.config.kind == "forest":
-            return RandomForest(self.config.forest)
-        return DecisionTree(self.config.tree)
-
 
 class UserModeBaseline:
     """Predicts each user's most frequent training rating."""

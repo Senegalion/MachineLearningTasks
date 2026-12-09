@@ -15,25 +15,15 @@ def gini(counts: np.ndarray) -> float:
     if total <= 0:
         return 0.0
     probabilities = counts / total
-    # Gini = 1 - sum(p_c^2); dot(p, p) computes sum of squared probabilities.
-    return float(1.0 - np.dot(probabilities, probabilities))
+    return float(1.0 - sum(p ** 2 for p in probabilities))
 
 
 def majority_from_counts(counts: np.ndarray, mean: float) -> int:
-    # Indices equal class labels (0..5); break ties by choosing the label closest to `mean`.
-    tied = np.flatnonzero(counts == counts.max())
-    return int(tied[np.argmin(np.abs(tied - mean))])
+    """Return the most frequent rating (0..5), breaking ties by closeness to `mean`."""
+    max_count = max(counts)
+    tied = [rating for rating, count in enumerate(counts) if count == max_count]
+    return min(tied, key=lambda rating: abs(rating - mean))
 
-
-def majority_vote(predictions: np.ndarray) -> np.ndarray:
-    """Majority class along axis 0; ties go to the label closest to the mean prediction."""
-    # predictions: (n_trees, n_samples) -> counts: (n_classes, n_samples)
-    counts = np.stack([(predictions == label).sum(axis=0) for label in CLASSES])
-    means = predictions.mean(axis=0)
-    best = counts.max(axis=0)
-    # Broadcast CLASSES (6, 1) against means (n_samples,); eliminate non-winners with -inf.
-    scores = np.where(counts == best, -np.abs(CLASSES[:, None] - means), -np.inf)
-    return CLASSES[scores.argmax(axis=0)]
 
 
 @dataclass
@@ -61,6 +51,82 @@ class TreeConfig:
     random_state: int = RANDOM_STATE
 
 
+def _sort_feature(values: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Return one feature column and its labels sorted by ascending feature value."""
+    order = np.argsort(values, kind="mergesort")
+    return values[order], y[order]
+
+
+def _gini_gain(
+    parent_gini: float,
+    left_counts: list[int],
+    right_counts: list[int],
+    n_left: int,
+    n_right: int,
+) -> float:
+    """Weighted Gini impurity decrease for a split with given left/right class counts."""
+    n_total = n_left + n_right
+    left_gini = 1.0 - sum((c / n_left) ** 2 for c in left_counts)
+    right_gini = 1.0 - sum((c / n_right) ** 2 for c in right_counts)
+    w_left = n_left / n_total
+    w_right = n_right / n_total
+    return parent_gini - (w_left * left_gini + w_right * right_gini)
+
+
+def _best_split_for_feature(
+    values: np.ndarray,
+    y: np.ndarray,
+    parent_counts: list[int],
+    parent_gini: float,
+    min_leaf: int,
+) -> tuple[float, float] | None:
+    """Scan all valid thresholds for a single feature and return the best (gain, threshold)."""
+    sorted_values, sorted_y = _sort_feature(values, y)
+    n_samples = len(sorted_y)
+
+    # All samples have the same value for this feature, so no split can separate them.
+    if sorted_values[0] == sorted_values[-1]:
+        return None
+
+    sorted_values_list = sorted_values.tolist()
+    sorted_y_list = sorted_y.tolist()
+
+    # Start with every sample on the right, then slide the split point left-to-right.
+    left_counts = [0] * N_CLASSES
+    right_counts = parent_counts.copy()
+
+    best_gain = -np.inf
+    best_threshold = 0.0
+
+    for i in range(n_samples - 1):
+        label = sorted_y_list[i]
+        left_counts[label] += 1
+        right_counts[label] -= 1
+
+        n_left = i + 1
+        n_right = n_samples - n_left
+
+        # Enforce minimum leaf size on both sides.
+        if n_left < min_leaf:
+            continue
+        if n_right < min_leaf:
+            break
+
+        # Cannot split between two samples with identical feature values.
+        if sorted_values_list[i] == sorted_values_list[i + 1]:
+            continue
+
+        gain = _gini_gain(parent_gini, left_counts, right_counts, n_left, n_right)
+        if gain > best_gain:
+            best_gain = gain
+            # Midpoint threshold between adjacent sorted values (gives 0.5 for 0/1 features).
+            best_threshold = 0.5 * (sorted_values_list[i] + sorted_values_list[i + 1])
+
+    if not np.isfinite(best_gain):
+        return None
+    return best_gain, best_threshold
+
+
 def _best_split(
     x: np.ndarray,
     y: np.ndarray,
@@ -68,44 +134,38 @@ def _best_split(
     min_leaf: int,
     min_decrease: float,
 ) -> tuple[int, float] | None:
-    n_samples = len(y)
-    if n_samples < 2 * min_leaf:
+    """Try every candidate feature and return (feature_index, threshold) with the highest Gini gain."""
+    if len(y) < 2 * min_leaf:
         return None
 
-    parent_counts = np.bincount(y, minlength=N_CLASSES).astype(np.float64)
+    parent_counts = np.bincount(y, minlength=N_CLASSES)
     parent_gini = gini(parent_counts)
-    # Sort each candidate feature column independently and reorder y to match: shape (n_samples, n_features).
-    subset = x[:, feature_indices]
-    order = np.argsort(subset, axis=0, kind="mergesort")
-    sorted_values = np.take_along_axis(subset, order, axis=0)
-    sorted_y = y[order]
+    parent_counts_list = parent_counts.tolist()
 
-    # Cumulative class counts along each sorted column -> shape (n_classes, n_samples, n_features).
-    left = np.stack([(sorted_y == label).cumsum(axis=0) for label in CLASSES], axis=0)
-    n_left = np.arange(1, n_samples, dtype=np.float64)[:, None]
-    n_right = n_samples - n_left
-    # Slice [:, :-1, :] drops the last row (cannot split after the final sample).
-    left_at_cut = left[:, :-1, :]
-    right_at_cut = parent_counts[:, None, None] - left_at_cut
-    # Vectorized Gini impurity and weighted impurity decrease for all (cut, feature) pairs at once.
-    left_gini = 1.0 - np.sum((left_at_cut / n_left) ** 2, axis=0)
-    right_gini = 1.0 - np.sum((right_at_cut / n_right) ** 2, axis=0)
-    gain = parent_gini - (n_left * left_gini + n_right * right_gini) / n_samples
+    best_gain = -np.inf
+    best_feature = -1
+    best_threshold = 0.0
 
-    # Only allow cuts between distinct feature values that leave at least min_leaf samples on each side.
-    valid = sorted_values[:-1] != sorted_values[1:]
-    valid[: min_leaf - 1] = False
-    valid[n_samples - min_leaf :] = False
-    gain = np.where(valid, gain, -np.inf)
-    # argmax returns a flat index; unravel_index maps it back to (cut_row, feature_col).
-    index = np.unravel_index(int(np.argmax(gain)), gain.shape)
-    best_gain = float(gain[index])
+    for feature_idx in feature_indices:
+        result = _best_split_for_feature(
+            x[:, feature_idx],
+            y,
+            parent_counts_list,
+            parent_gini,
+            min_leaf,
+        )
+        if result is None:
+            continue
+
+        gain, threshold = result
+        if gain > best_gain:
+            best_gain = gain
+            best_feature = int(feature_idx)
+            best_threshold = threshold
+
     if not np.isfinite(best_gain) or best_gain <= min_decrease:
         return None
-    row, column = (int(index[0]), int(index[1]))
-    # Midpoint threshold between adjacent sorted values (gives 0.5 for 0/1 binary features).
-    threshold = 0.5 * (sorted_values[row, column] + sorted_values[row + 1, column])
-    return int(feature_indices[column]), float(threshold)
+    return best_feature, best_threshold
 
 
 class DecisionTree:
@@ -153,9 +213,6 @@ class DecisionTree:
 
         feature, threshold = split
         left_mask = x[:, feature] <= threshold
-        if left_mask.sum() < self.config.min_samples_leaf or (~left_mask).sum() < self.config.min_samples_leaf:
-            return node
-
         node.feature_index = feature
         node.threshold = threshold
         node.left = self._grow(x[left_mask], y[left_mask], depth + 1)
@@ -200,5 +257,17 @@ class RandomForest:
         return self
 
     def predict(self, x: np.ndarray) -> np.ndarray:
-        votes = np.stack([tree.predict(x) for tree in self.trees_])
+        votes = np.array([tree.predict(x) for tree in self.trees_])
         return majority_vote(votes)
+
+
+def majority_vote(predictions: np.ndarray) -> np.ndarray:
+    """Majority class for each sample across trees; ties go to the label closest to the mean prediction."""
+    n_samples = predictions.shape[1]
+    result = []
+    for i in range(n_samples):
+        # All trees' predicted ratings for sample i.
+        sample_votes = predictions[:, i]
+        counts = np.bincount(sample_votes, minlength=N_CLASSES)
+        result.append(majority_from_counts(counts, float(sample_votes.mean())))
+    return np.array(result, dtype=int)

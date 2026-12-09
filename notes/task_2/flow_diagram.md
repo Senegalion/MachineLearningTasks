@@ -126,13 +126,13 @@ flowchart TD
     SUB_F --> BS["tree.py :: _best_split(x, y, features, min_leaf, min_decrease)"]
     ALL_F --> BS
 
-    subgraph BEST_SPLIT ["Inside tree.py :: _best_split() — Vectorized CART Search"]
+    subgraph BEST_SPLIT ["Inside tree.py :: _best_split() — Loop Over Candidate Features"]
         BS --> BS1["1. parent_gini = tree.py :: gini(parent_counts)"]
-        BS1 --> BS2["2. Sort every candidate column: argsort + take_along_axis + y[order]"]
-        BS2 --> BS3["3. Cumulative class counts per cut via cumsum(axis=0): shape (6, N-1, F)"]
-        BS3 --> BS4["4. Compute left_gini, right_gini, and Gini gain for all (cut, feature) pairs"]
-        BS4 --> BS5["5. Mask invalid cuts (equal adjacent values or < min_leaf on either side) with -inf"]
-        BS5 --> BS6["6. argmax + unravel_index -> best (row, col); midpoint threshold = 0.5*(v[r] + v[r+1])"]
+        BS1 --> BS2["2. For each feature_idx: call tree.py :: _best_split_for_feature()"]
+        BS2 --> BS3["3. tree.py :: _sort_feature() sorts one feature column and y ascending"]
+        BS3 --> BS4["4. Slide split point i left-to-right: update left_counts & right_counts"]
+        BS4 --> BS5["5. Skip if n_left or n_right < min_leaf, or sorted_values[i] == sorted_values[i+1]"]
+        BS5 --> BS6["6. tree.py :: _gini_gain() scores the cut; keep highest gain & midpoint threshold"]
     end
 
     BS6 --> FOUND{"Valid split with gain > min_impurity_decrease?"}
