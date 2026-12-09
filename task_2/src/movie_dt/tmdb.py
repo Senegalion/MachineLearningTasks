@@ -24,6 +24,7 @@ class TMDBClient:
         self._session = requests.Session()
         self._params: dict[str, str] = {}
         self._timeout = timeout
+        # JWT v4 tokens start with "eyJ" (base64 JSON header); otherwise treat as v3 api_key.
         if credential.startswith("eyJ"):
             self._session.headers["Authorization"] = f"Bearer {credential}"
         else:
@@ -42,6 +43,7 @@ class TMDBClient:
         url = f"{API_URL}/movie/{tmdb_id}"
         for attempt in range(MAX_RETRIES):
             response = self._session.get(url, params=params, timeout=self._timeout)
+            # Retry rate-limit (429) and server (5xx) errors with exponential backoff.
             if response.status_code == 429 or response.status_code >= 500:
                 delay = float(response.headers.get("Retry-After", 2**attempt))
                 logger.warning("TMDB returned %s for %s, retrying in %.0fs", response.status_code, tmdb_id, delay)

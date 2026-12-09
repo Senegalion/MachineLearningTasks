@@ -104,6 +104,7 @@ def _tree_param_grid() -> list[dict[str, list]]:
         }
         for split in TREE_MIN_SAMPLES_SPLITS
         for leaf in TREE_MIN_SAMPLES_LEAVES
+        # A node with fewer than 2*leaf samples can never produce two valid leaves.
         if split >= 2 * leaf
     ]
 
@@ -154,6 +155,7 @@ def results_table(grid: GridSearchCV, kind: str) -> pd.DataFrame:
             "mae": rows["mean_test_mae"],
         }
     )
+    # Rank by highest accuracy, then lowest MAE, breaking remaining ties in favor of simpler models.
     if kind == "tree":
         sort_by = ["accuracy", "mae", "max_depth", "min_samples_leaf", "min_samples_split", "min_impurity_decrease"]
         ascending = [False, True, True, False, False, False]

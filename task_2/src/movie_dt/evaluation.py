@@ -27,6 +27,7 @@ def metrics(truth: pd.Series, predicted: pd.Series) -> dict[str, float]:
 def per_user_folds(ratings: pd.DataFrame, n_folds: int) -> pd.Series:
     """Assigns folds within each user, so every user keeps the same share of ratings in every training split."""
     rng = np.random.default_rng(RANDOM_STATE)
+    # Randomly permute positions 0..k-1 within each user, then take modulo n_folds for equal fold sizes.
     shuffled_rank = ratings.groupby("user_id")["id"].transform(lambda ids: rng.permutation(len(ids)))
     return shuffled_rank % n_folds
 

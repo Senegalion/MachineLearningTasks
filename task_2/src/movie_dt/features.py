@@ -65,6 +65,7 @@ def _revenue_budget_ratio(details: dict) -> float:
     return float(revenue) / float(budget)
 
 
+# Registry of raw features extracted from each movie's TMDB JSON.
 FEATURES: tuple[FeatureSpec, ...] = (
     FeatureSpec("genres", _genre_names),
     FeatureSpec("directors", _directors),
@@ -87,7 +88,9 @@ def extract_features(movies: pd.DataFrame, details: dict[int, dict]) -> pd.DataF
     return pd.DataFrame.from_dict(rows, orient="index")
 
 
+# fills NaN values with the median value of the column
 def _fill_numeric(series: pd.Series) -> np.ndarray:
+    # Median imputation ignoring NaNs (fallback to 0.0 if the whole column is missing).
     x = series.to_numpy(dtype=np.float64)
     median = np.nanmedian(x)
     if np.isnan(median):
@@ -96,6 +99,7 @@ def _fill_numeric(series: pd.Series) -> np.ndarray:
 
 
 def _one_hot(values: pd.Series, prefix: str) -> tuple[np.ndarray, list[str]]:
+    # Multi-hot encode a column of string sets into a 0/1 matrix of shape (n_movies, vocab_size).
     counts: Counter[str] = Counter()
     for items in values:
         if items:
@@ -131,8 +135,10 @@ class TabularFeatures:
         for column in NUMERIC:
             blocks.append(_fill_numeric(raw[column]))
             names.append(column)
+        # Stack all one-hot blocks and numeric columns side-by-side into shape (n_movies, n_features).
         return cls(tuple(names), raw.index.to_numpy(), np.column_stack(blocks))
 
     def rows(self, movie_ids: np.ndarray) -> np.ndarray:
+        # Map arbitrary movie_ids to 0-based row positions in self.values.
         lookup = pd.Series(np.arange(len(self.movie_ids)), index=self.movie_ids)
         return self.values[lookup.loc[movie_ids].to_numpy()]

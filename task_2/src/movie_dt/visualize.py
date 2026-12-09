@@ -6,6 +6,7 @@ from movie_dt.tree import CLASSES, Node
 
 
 def _layout(node: Node, depth: int, next_x: list[int], positions: dict[int, tuple[float, float]]) -> None:
+    # Post-order layout: assign leaves sequential x = 0, 1, 2... and center each parent over its children.
     if node.is_leaf:
         positions[id(node)] = (float(next_x[0]), float(depth))
         next_x[0] += 1
@@ -45,6 +46,7 @@ def draw_tree(root: Node, feature_names: tuple[str, ...], path: Path, title: str
         if not node.is_leaf:
             for child, caption in ((node.left, "yes"), (node.right, "no")):
                 cx, cy = positions[id(child)]
+                # Negate y so depth 0 (root) appears at the top and the tree grows downward.
                 ax.plot([x, cx], [-y, -cy], color="#555555", linewidth=1)
                 ax.text((x + cx) / 2, -(y + cy) / 2, caption, ha="center", va="center", fontsize=8, color="#333333")
             walk(node.left)

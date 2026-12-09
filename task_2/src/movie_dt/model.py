@@ -27,8 +27,10 @@ class PerUserClassifier:
         self._unseen_user_rating = 0
 
     def fit(self, train: pd.DataFrame) -> "PerUserClassifier":
+        # Global most-frequent rating used only if a test user was absent from train.csv.
         self._unseen_user_rating = int(train["rating"].mode().iloc[0])
         self.models_.clear()
+        # Train one independent tree/forest per user on that user's rated movies.
         for user_id, rows in train.groupby("user_id"):
             user_id = int(user_id)
             x = self.content.rows(rows["movie_id"].to_numpy())
@@ -72,4 +74,5 @@ class UserMeanBaseline:
         return self
 
     def predict(self, queries: pd.DataFrame) -> pd.Series:
+        # floor(x + 0.5) rounds halves upward (avoids Python/NumPy round-half-to-even).
         return np.floor(queries["user_id"].map(self.means_) + 0.5).astype(int)

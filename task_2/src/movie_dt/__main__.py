@@ -36,6 +36,7 @@ SELECTED_FOREST = ForestConfig(
 
 
 def load_content() -> TabularFeatures:
+    # Lazily load TMDB cache and build the (n_movies, n_features) table once per CLI run.
     global CONTENT
     if CONTENT is None:
         movies = data.load_movies()
@@ -95,6 +96,7 @@ def _fit(kind: str) -> PerUserClassifier:
 
 
 def _choose_user(model: PerUserClassifier) -> int:
+    # Pick a visually informative tree to draw: prefer non-leaf, most distinct classes, then deepest.
     def score(user_id: int) -> tuple[int, int, int]:
         tree = model.models_[user_id]
         root = tree.root_
