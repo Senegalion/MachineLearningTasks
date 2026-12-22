@@ -1,0 +1,27 @@
+[project]
+name = "face-analysis"
+version = "1.0.0"
+description = "Face attribute classification (CelebA) and face detection (WIDERFace) with PyTorch"
+requires-python = ">=3.10"
+dependencies = [
+    "torch>=2.5",
+    "torchvision>=0.20",
+    "lightning>=2.4",
+    "torchmetrics>=1.4",
+    "pycocotools>=2.0",
+    "opencv-python>=4.10",
+    "scikit-learn>=1.5",
+    "scikit-image>=0.24",
+    "matplotlib>=3.9",
+    "pandas>=2.2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
